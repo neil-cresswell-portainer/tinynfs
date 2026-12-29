@@ -205,7 +205,13 @@ impl<'a> NfsRequest<'a> {
     /// Returns true if allowed (no ACL or client matches).
     pub fn check_client_access(&self) -> bool {
         match self.access_control.as_ref() {
-            Some(ac) => ac.check_client(&self.client_addr),
+            Some(ac) => {
+                let allowed = ac.check_client(&self.client_addr);
+                if !allowed {
+                    self.client_manager().activity().refused(&self.client_addr);
+                }
+                allowed
+            }
             None => true,
         }
     }

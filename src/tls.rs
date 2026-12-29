@@ -30,7 +30,8 @@ const MAX_HANDSHAKES: usize = 64;
 pub fn acceptor(
     custom: Option<(PathBuf, PathBuf)>,
     config_dir: &Path,
-) -> Result<TlsAcceptor, Error> {
+) -> Result<(TlsAcceptor, Certificate), Error> {
+    let self_signed = custom.is_none();
     let (cert, key) = match custom {
         Some(files) => files,
         None => {
@@ -41,18 +42,37 @@ pub fn acceptor(
             (dir.join("cert.pem"), dir.join("key.pem"))
         }
     };
-    let acceptor = load(&cert, &key)?;
+    let (acceptor, expires) = load(&cert, &key)?;
     info!(certificate = %cert.display(), "HTTPS certificate loaded");
-    Ok(acceptor)
+    if let Some(e) = expires {
+        let days = (e - time::OffsetDateTime::now_utc().unix_timestamp()).div_euclid(86400);
+        if days < 0 {
+            warn!("the HTTPS certificate has expired");
+        } else if days < 30 {
+            warn!("the HTTPS certificate expires in {days} days");
+        }
+    }
+    Ok((acceptor, Certificate { self_signed, expires }))
 }
 
-fn load(cert: &Path, key: &Path) -> Result<TlsAcceptor, Error> {
+/// What the web page shows of the certificate.
+#[derive(Clone, serde::Serialize)]
+pub struct Certificate {
+    self_signed: bool,
+    /// Seconds since 1970.
+    expires: Option<i64>,
+}
+
+fn load(cert: &Path, key: &Path) -> Result<(TlsAcceptor, Option<i64>), Error> {
     let chain = CertificateDer::pem_file_iter(cert)
         .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
         .map_err(|e| format!("certificate {}: {e}", cert.display()))?;
     if chain.is_empty() {
         return Err(format!("certificate {}: no PEM certificate in it", cert.display()).into());
     }
+    let expires = x509_parser::parse_x509_certificate(&chain[0])
+        .ok()
+        .map(|(_, c)| c.validity().not_after.timestamp());
     let private = PrivateKeyDer::from_pem_file(key)
         .map_err(|e| format!("private key {}: {e}", key.display()))?;
     let mut config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
@@ -62,7 +82,7 @@ fn load(cert: &Path, key: &Path) -> Result<TlsAcceptor, Error> {
         .with_single_cert(chain, private)
         .map_err(|e| format!("{} with {}: {e}", cert.display(), key.display()))?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(TlsAcceptor::from(Arc::new(config)))
+    Ok((TlsAcceptor::from(Arc::new(config)), expires))
 }
 
 /// Makes `dir` with a new key and certificate. It is filled under another name

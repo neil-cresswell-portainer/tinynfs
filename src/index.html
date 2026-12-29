@@ -16,10 +16,11 @@
     --accent: light-dark(#0b6b57, #4fc3a6);
     --on-accent: light-dark(#fff, #10201c);
     --danger: light-dark(#b3261e, #ff9a91);
+    --warn: light-dark(#8a5300, #f0b866);
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
-  main { max-width: 36rem; margin: 0 auto; padding: 2.5rem 1rem; }
+  main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1rem; }
   .logo { display: block; width: 15rem; height: auto; margin: 0 0 2rem; }
   /* The wordmark is dark, so it keeps a light background in dark mode. */
   @media (prefers-color-scheme: dark) { .logo { box-sizing: content-box; padding: .75rem 1rem; background: #fff; border-radius: 8px; } }
@@ -28,38 +29,90 @@
   p { margin: 0 0 1rem; color: var(--muted); }
   code { font: .9em ui-monospace, monospace; color: var(--text); }
   pre { margin: 0; padding: .75rem; overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
-  form { display: flex; gap: .5rem; }
-  input { flex: 1; min-width: 0; }
+  form { display: flex; flex-wrap: wrap; gap: .5rem; }
+  form input { flex: 1 1 12rem; min-width: 0; }
   input, button { font: inherit; padding: .5rem .75rem; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
   button { cursor: pointer; }
   button.add { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
-  button.remove { color: var(--danger); padding: .25rem .6rem; }
+  button.small { padding: .25rem .6rem; }
+  button.remove { color: var(--danger); }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   ul { list-style: none; margin: 1rem 0 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
-  li { display: flex; justify-content: space-between; align-items: center; padding: .5rem .75rem; }
+  li { display: flex; gap: .75rem; justify-content: space-between; align-items: center; padding: .5rem .75rem; }
   li + li { border-top: 1px solid var(--line); }
-  li.empty { color: var(--muted); }
+  li.empty, .when { color: var(--muted); }
+  .who { flex: 1; min-width: 0; }
+  .who > div { display: flex; flex-wrap: wrap; align-items: center; column-gap: .75rem; }
+  .when { font-size: .875rem; }
+  .when.active { color: var(--accent); }
+  input.label { width: 12rem; max-width: 100%; margin: 0 -.4rem; padding: .1rem .4rem; background: none; border-color: transparent; }
+  input.label:hover, input.label:focus { border-color: var(--line); }
+  [hidden] { display: none !important; }
+  .warning { margin: 0 0 1.5rem; padding: .6rem .75rem; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn); }
+  .bar { height: .5rem; margin: 0 0 .5rem; overflow: hidden; background: var(--line); border-radius: 4px; }
+  .bar div { height: 100%; background: var(--accent); }
+  .bar.low div { background: var(--warn); }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: 0 0 .5rem; }
+  .tools label { color: var(--muted); }
+  #log { height: 20rem; overflow: auto; padding: .5rem .75rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: .8rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+  #log time { color: var(--muted); }
+  #log .WARN b { color: var(--warn); }
+  #log .ERROR b { color: var(--danger); }
+  #log.problems .INFO { display: none; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: .4rem 1.25rem; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
   #message { min-height: 1.5rem; margin: .5rem 0 0; color: var(--danger); }
 </style>
 </head>
 <body>
 <main>
   <img class="logo" src="data:image/png;base64,{{LOGO}}" alt="TinyNFS" width="600" height="128">
+  <p id="lost" class="warning" role="alert" hidden></p>
+  <p id="low" class="warning" role="alert" hidden></p>
+  <p id="cert-warning" class="warning" role="alert" hidden></p>
+
   <h1>Allowed NFS clients</h1>
   <p>Only these source addresses can use the share. Changes apply right away.</p>
 
   <form id="add">
     <input id="client" aria-label="IP address or CIDR range" placeholder="192.168.1.20 or 192.168.1.0/24" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <input id="label" aria-label="Label, optional" placeholder="Label (optional)" maxlength="64" autocomplete="off">
     <button class="add">Add</button>
   </form>
   <p id="message" role="alert"></p>
   <ul id="clients"></ul>
 
-  <h2>Mount from a client</h2>
+  <section id="refused-section" hidden>
+    <h2>Refused clients</h2>
+    <p>These addresses tried to use the share since TinyNFS started, and are not allowed.</p>
+    <ul id="refused"></ul>
+  </section>
+
+  <section id="disk-section" hidden>
+    <h2>Disk space</h2>
+    <div id="bar" class="bar"><div></div></div>
+    <p id="disk"></p>
+  </section>
+
+  <h2 id="log-title">Log</h2>
+  <div class="tools">
+    <button id="pause" class="small" type="button">Pause</button>
+    <label><input id="problems" type="checkbox"> Warnings and errors only</label>
+  </div>
+  <div id="log" tabindex="0" role="region" aria-labelledby="log-title"></div>
+
+  <h2>Connect Kubernetes</h2>
+  <p>Give nfs-subdir-external-provisioner these values. Volumes are then mounted on the nodes automatically.</p>
   <pre><code id="mount"></code></pre>
 
-  <h2>Address check</h2>
-  <p>This server sees your browser as <code id="ip">…</code>. If that is not this device's real address, the container's network is hiding client addresses, and the list above cannot tell clients apart.</p>
+  <h2>Server</h2>
+  <dl>
+    <dt>Version</dt><dd id="version"></dd>
+    <dt>Certificate</dt><dd id="certificate"></dd>
+    <dt>Root squash</dt><dd id="squash"></dd>
+    <dt>Your address</dt><dd><code id="ip">…</code>. If this is not your device's real address, the network is hiding client addresses, and the allowed list cannot tell clients apart.</dd>
+  </dl>
 </main>
 <script>
   const $ = id => document.getElementById(id);
@@ -70,6 +123,7 @@
       headers: { 'Content-Type': 'application/json', 'X-TinyNFS': '1' },
       body: body && JSON.stringify(body),
     });
+    if (res.status === 429) throw new Error('Logins from your address are paused after too many wrong passwords. This page continues by itself.');
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || `The server answered ${res.status}`);
@@ -77,37 +131,114 @@
     return res.status === 204 ? null : res.json();
   }
 
-  function row(client) {
-    const li = document.createElement('li');
-    const name = document.createElement('code');
-    name.textContent = client;
-    const button = document.createElement('button');
-    button.className = 'remove';
-    button.textContent = 'Remove';
-    button.setAttribute('aria-label', `Remove ${client}`);
-    button.onclick = () => change('DELETE', client);
-    li.append(name, button);
-    return li;
+  function el(tag, props = {}, ...children) {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...children);
+    return e;
   }
 
-  async function refresh() {
-    const state = await call('GET', '/api/state');
-    $('ip').textContent = state.your_ip;
-    if (state.allowed_clients.length) {
-      $('clients').replaceChildren(...state.allowed_clients.map(row));
-    } else {
-      const li = document.createElement('li');
-      li.className = 'empty';
-      li.textContent = 'No clients yet, so nobody can use the share.';
-      $('clients').replaceChildren(li);
+  function ago(seconds) {
+    if (seconds < 60) return 'less than a minute ago';
+    for (const [size, unit] of [[86400, 'day'], [3600, 'hour'], [60, 'minute']]) {
+      const n = Math.floor(seconds / size);
+      if (n) return `${n} ${unit}${n === 1 ? '' : 's'} ago`;
     }
   }
 
-  async function change(method, client) {
+  function size(bytes) {
+    let unit = 0;
+    while (bytes >= 1000 && unit < 5) { bytes /= 1000; unit++; }
+    return `${bytes.toFixed(bytes < 10 && unit ? 1 : 0)} ${['B', 'kB', 'MB', 'GB', 'TB', 'PB'][unit]}`;
+  }
+
+  function clientRow({ client, label, last_active, seen }) {
+    const active = last_active !== null && last_active < 60;
+    let when = last_active === null ? 'Not seen since TinyNFS started'
+      : active ? 'Active now' : `Last active ${ago(last_active)}`;
+    if (seen > 1) when += `, ${seen} addresses seen`;
+    const name = el('input', { className: 'label', value: label || '', placeholder: 'Add a label', maxLength: 64, autocomplete: 'off' });
+    name.setAttribute('aria-label', `Label for ${client}`);
+    name.onchange = () => change('PUT', { client, label: name.value });
+    name.onkeydown = e => { if (e.key === 'Enter') name.blur(); };
+    const remove = el('button', { className: 'small remove', textContent: 'Remove', onclick: () => change('DELETE', { client }) });
+    remove.setAttribute('aria-label', `Remove ${client}`);
+    return el('li', {},
+      el('div', { className: 'who' },
+        el('div', {}, el('code', { textContent: client }), name),
+        el('div', { className: active ? 'when active' : 'when', textContent: when })),
+      remove);
+  }
+
+  function refusedRow({ client, last_refused }) {
+    const allow = el('button', { className: 'small', textContent: 'Allow', onclick: () => change('POST', { client }) });
+    allow.setAttribute('aria-label', `Allow ${client}`);
+    return el('li', {},
+      el('div', { className: 'who' },
+        el('code', { textContent: client }),
+        el('div', { className: 'when', textContent: `Last refused ${ago(last_refused)}` })),
+      allow);
+  }
+
+  function showDisk(disk) {
+    $('disk-section').hidden = !disk;
+    $('low').hidden = true;
+    if (!disk) return;
+    const total = disk.used + disk.available;
+    const free = total ? disk.available / total : 0;
+    const filesFree = disk.files_total ? disk.files_free / disk.files_total : 1;
+    $('bar').firstElementChild.style.width = `${100 * (1 - free)}%`;
+    $('bar').classList.toggle('low', free < .1);
+    $('disk').textContent = `${size(disk.available)} free of ${size(total)}. All volumes share this space.`;
+    if (free < .1 || filesFree < .1) {
+      $('low').hidden = false;
+      $('low').textContent = free < .1
+        ? `The disk is almost full: ${size(disk.available)} left. When it runs out, every client's writes fail.`
+        : `The disk is almost out of room for new files: ${disk.files_free.toLocaleString()} more fit.`;
+    }
+  }
+
+  function showCertificate({ self_signed, expires }) {
+    const kind = self_signed ? 'Self-signed' : 'Your own';
+    $('cert-warning').hidden = true;
+    if (expires === null) { $('certificate').textContent = `${kind}.`; return; }
+    const date = new Date(expires * 1000).toLocaleDateString(undefined, { dateStyle: 'long' });
+    const days = Math.floor((expires * 1000 - Date.now()) / 86400000);
+    $('certificate').textContent = `${kind}, valid until ${date}.`;
+    if (days < 30) {
+      $('cert-warning').hidden = false;
+      $('cert-warning').textContent = days < 0
+        ? `The HTTPS certificate expired on ${date}.`
+        : `The HTTPS certificate expires on ${date}.`;
+    }
+  }
+
+  // A list is left alone while it is in use, so typing and clicking are not
+  // interrupted.
+  function fill(list, rows, force) {
+    if (force || !list.contains(document.activeElement)) list.replaceChildren(...rows);
+  }
+
+  async function refresh(force) {
+    const state = await call('GET', '/api/state');
+    $('lost').hidden = true;
+    fill($('clients'), state.clients.length ? state.clients.map(clientRow)
+      : [el('li', { className: 'empty', textContent: 'No clients yet, so nobody can use the share.' })], force);
+    $('refused-section').hidden = !state.refused.length;
+    fill($('refused'), state.refused.map(refusedRow), force);
+    showDisk(state.disk);
+    showCertificate(state.certificate);
+    $('version').textContent = `TinyNFS ${state.version}`;
+    $('ip').textContent = state.your_ip;
+    $('squash').textContent = state.root_squash
+      ? 'On. Root on a client is treated as an unprivileged user (65534).'
+      : 'Off. Root on an allowed client has full control of the files in the share.';
+  }
+
+  async function change(method, body) {
     $('message').textContent = '';
     try {
-      await call(method, '/api/clients', { client });
-      await refresh();
+      await call(method, '/api/clients', body);
+      await refresh(true);
       return true;
     } catch (e) {
       $('message').textContent = e.message;
@@ -117,11 +248,50 @@
 
   $('add').onsubmit = async event => {
     event.preventDefault();
-    if (await change('POST', $('client').value)) $('client').value = '';
+    if (await change('POST', { client: $('client').value, label: $('label').value })) event.target.reset();
   };
 
-  $('mount').textContent = `mount -t nfs4 -o vers=4.0 ${location.hostname}:/ /mnt`;
-  refresh().catch(e => { $('message').textContent = e.message; });
+  let last = 0;
+  let paused = false;
+
+  async function refreshLog() {
+    const entries = await call('GET', `/api/logs?after=${last}`);
+    if (paused || !entries.length) return;
+    const log = $('log');
+    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+    for (const { seq, time, level, text } of entries) {
+      log.append(el('div', { className: level },
+        el('time', { textContent: new Date(time).toLocaleTimeString(), title: new Date(time).toLocaleString() }),
+        ' ', el('b', { textContent: level }), ' ', text));
+      last = seq;
+    }
+    while (log.childElementCount > 1000) log.firstElementChild.remove();
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  $('pause').onclick = () => {
+    paused = !paused;
+    $('pause').textContent = paused ? 'Resume' : 'Pause';
+  };
+  $('problems').onchange = e => {
+    $('log').classList.toggle('problems', e.target.checked);
+    $('log').scrollTop = $('log').scrollHeight;
+  };
+
+  // One request at a time, and none while the page is in the background.
+  async function repeat(task, seconds) {
+    for (;;) {
+      if (!document.hidden) await task().catch(e => {
+        $('lost').hidden = false;
+        $('lost').textContent = e instanceof TypeError ? 'The server is not answering. This page shows its last known state.' : e.message;
+      });
+      await new Promise(done => setTimeout(done, seconds * 1000));
+    }
+  }
+
+  $('mount').textContent = `nfs:\n  server: ${location.hostname}\n  path: /volumes\n  mountOptions:\n    - nfsvers=4.0\n    - hard`;
+  repeat(refresh, 5);
+  repeat(async () => { if (!paused) await refreshLog(); }, 2);
 </script>
 </body>
 </html>

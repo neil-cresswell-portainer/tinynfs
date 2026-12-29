@@ -890,7 +890,7 @@ impl NFS40Server {
                     // the mode bits the op needs on the objects it touches.
                     let caller = request.caller();
                     if let Err(status) = super::perm::check_op(&arg, &request, &caller) {
-                        info!(
+                        debug!(
                             client = %request.client_addr(),
                             op = operation,
                             uid = caller.uid,
@@ -1020,7 +1020,7 @@ impl NFS40Server {
                         && response.request.current_export_id() != export_before
                         && !response.request.check_client_access()
                     {
-                        info!(
+                        debug!(
                             client = %response.request.client_addr(),
                             op = operation,
                             status = "Nfs4errAccess",
@@ -1108,7 +1108,7 @@ impl NFS40Server {
                     let path = response.request.current_filehandle()
                         .map(|fh| fh.path.as_str())
                         .unwrap_or("-");
-                    info!(
+                    debug!(
                         client = %client,
                         op = operation,
                         status = ?last_status,

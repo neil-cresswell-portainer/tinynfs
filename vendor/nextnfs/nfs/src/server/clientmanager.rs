@@ -32,11 +32,61 @@ pub struct ClientManager {
 pub struct Activity {
     last_request: std::sync::Mutex<HashMap<std::net::IpAddr, Instant>>,
     clients: std::sync::Mutex<HashMap<u64, std::net::IpAddr>>,
+    refused: std::sync::Mutex<HashMap<std::net::IpAddr, Refused>>,
 }
+
+#[derive(Debug, Clone, Copy)]
+struct Refused {
+    last: Instant,
+    logged: Instant,
+}
+
+/// How many refused addresses are remembered.
+const MAX_REFUSED: usize = 100;
 
 impl Activity {
     pub fn request_from(&self, ip: std::net::IpAddr) {
         self.last_request.lock().unwrap().insert(ip, Instant::now());
+    }
+
+    /// Notes a request from an address that is not on the `clients` list, and
+    /// logs it at most once a minute per address.
+    pub fn refused(&self, addr: &str) {
+        let Ok(ip) = addr.parse::<std::net::SocketAddr>().map(|a| a.ip()) else { return };
+        let now = Instant::now();
+        let mut refused = self.refused.lock().unwrap();
+        let log = match refused.get_mut(&ip) {
+            Some(r) => {
+                r.last = now;
+                let log = r.logged.elapsed().as_secs() >= 60;
+                if log {
+                    r.logged = now;
+                }
+                log
+            }
+            None => {
+                if refused.len() >= MAX_REFUSED {
+                    if let Some(oldest) = refused.iter().min_by_key(|(_, r)| r.last).map(|(ip, _)| *ip) {
+                        refused.remove(&oldest);
+                    }
+                }
+                refused.insert(ip, Refused { last: now, logged: now });
+                true
+            }
+        };
+        if log {
+            tracing::warn!(client = %ip, "NFS client refused: its address is not on the allow-list");
+        }
+    }
+
+    /// Refused addresses, with the time since each was last refused.
+    pub fn refused_clients(&self) -> Vec<(std::net::IpAddr, std::time::Duration)> {
+        self.refused.lock().unwrap().iter().map(|(ip, r)| (*ip, r.last.elapsed())).collect()
+    }
+
+    /// Addresses that sent requests, with the time since the last one.
+    pub fn last_requests(&self) -> Vec<(std::net::IpAddr, std::time::Duration)> {
+        self.last_request.lock().unwrap().iter().map(|(ip, t)| (*ip, t.elapsed())).collect()
     }
 
     pub fn client_at(&self, client_id: u64, addr: &str) {
@@ -581,12 +631,17 @@ impl Default for ClientManagerHandle {
 
 impl ClientManagerHandle {
     pub fn new() -> Self {
+        Self::with_activity(Arc::default())
+    }
+
+    /// With an activity record that the caller can read too.
+    pub fn with_activity(activity: Arc<Activity>) -> Self {
         let (sender, receiver) = mpsc::channel(16);
         let cmanager = ClientManager::new(receiver);
         // start the client manager actor
         tokio::spawn(run_client_manager(cmanager));
 
-        Self { sender, activity: Arc::default() }
+        Self { sender, activity }
     }
 
     pub fn activity(&self) -> &Activity {

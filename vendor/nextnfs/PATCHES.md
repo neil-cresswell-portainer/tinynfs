@@ -13,4 +13,6 @@
 - **Expired clients.** A client's opens and locks are released when it restarts, or once its address has been quiet for about three to four minutes.
 - **Unique IDs.** Client IDs and stateids start from the current time, so a restarted server does not reuse them.
 - **No OPEN_CONFIRM.** OPEN replies do not ask for it.
+- **Client activity.** `ServerBuilder::activity` takes a record of when each address last sent a request and which addresses were refused.
+- **Logging.** The entry for every NFS operation, which names the file, is at debug level. Refused clients are logged as warnings, at most once a minute each.
 - **Unit tests** match the behavior above.

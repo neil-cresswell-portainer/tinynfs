@@ -25,6 +25,7 @@ use crate::server::{NFSService, NfsProtoImpl};
 
 /// Re-export for the binary crate.
 pub use server::export_manager;
+pub use server::clientmanager;
 pub use server::state_recovery;
 pub use server::quota;
 
@@ -40,6 +41,7 @@ pub struct NFSServer {
     tls_acceptor: Option<tokio_rustls::TlsAcceptor>,
     /// RPCSEC_GSS (Kerberos) acceptor; None = RPCSEC_GSS refused (#106).
     gss: Option<Arc<server::gss::GssServer>>,
+    activity: Arc<server::clientmanager::Activity>,
 }
 
 impl NFSServer {
@@ -77,7 +79,7 @@ impl NFSServer {
         let listener = TcpListener::from_std(sock.into()).expect("failed to convert to tokio");
         info!(%self.bind, "nextnfs NFSv4 server listening");
 
-        let client_manager_handle = ClientManagerHandle::new();
+        let client_manager_handle = ClientManagerHandle::with_activity(self.activity.clone());
         let nfs40 = self.service_0.as_ref().unwrap();
 
         // Near-zero grace period: restore client state from snapshot
@@ -339,6 +341,7 @@ pub struct ServerBuilder {
     tls_cert: Option<std::path::PathBuf>,
     tls_key: Option<std::path::PathBuf>,
     gss: Option<Arc<server::gss::GssServer>>,
+    activity: Arc<server::clientmanager::Activity>,
 }
 
 impl Default for ServerBuilder {
@@ -356,6 +359,7 @@ impl ServerBuilder {
             tls_cert: None,
             tls_key: None,
             gss: None,
+            activity: Arc::default(),
         }
     }
 
@@ -371,6 +375,12 @@ impl ServerBuilder {
 
     pub fn state_dir(&mut self, dir: std::path::PathBuf) -> &mut Self {
         self.state_dir = Some(dir);
+        self
+    }
+
+    /// Record client activity here, for the caller to read.
+    pub fn activity(&mut self, activity: Arc<server::clientmanager::Activity>) -> &mut Self {
+        self.activity = activity;
         self
     }
 
@@ -410,6 +420,7 @@ impl ServerBuilder {
             state_dir: self.state_dir.clone(),
             tls_acceptor,
             gss: self.gss.clone(),
+            activity: self.activity.clone(),
         }
     }
 }

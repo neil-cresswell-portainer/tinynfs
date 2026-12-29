@@ -68,7 +68,7 @@ impl WriteCache {
                 (Some(f), None)
             }
             Err(e) => {
-                error!("WriteCache failed to open {:?}: {:?}", path, e);
+                error!(path = %path, "opening a file for writing failed: {:?}", e);
                 (None, Some(e))
             }
         };
@@ -127,7 +127,7 @@ impl WriteCache {
         };
         match synced {
             Err(WriteCacheError::Io(e)) => {
-                error!("fsync of {:?} failed: {:?}", self.filehandle.file.as_str(), e);
+                error!(path = %self.filehandle.file.as_str(), "fsync failed: {:?}", e);
                 // Unstable data may be lost: no later COMMIT may vouch for
                 // WRITEs answered with the old verifier. The cache and its
                 // dirty state stay.
