@@ -1,0 +1,10 @@
+[workspace]
+members = ["proto", "krb5", "nfs"]
+resolver = "2"
+
+[workspace.package]
+version = "0.20.0"
+edition = "2021"
+authors = ["Glenn West"]
+license = "MIT"
+rust-version = "1.75"
