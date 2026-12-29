@@ -1,0 +1,19 @@
+[Unit]
+Description=TinyNFS server
+Wants=network-online.target
+After=network-online.target
+# Wait for the disk these are on. Change both if tinynfs.env uses other paths.
+RequiresMountsFor=/srv/nfs/data /srv/nfs/config
+
+[Service]
+EnvironmentFile=/etc/tinynfs.env
+ExecStart=/usr/local/bin/tinynfs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+# What it needs of root: file ownership, access to every file in the share,
+# file handles that survive a restart, and port 443.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

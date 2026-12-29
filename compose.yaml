@@ -1,0 +1,23 @@
+services:
+  tinynfs:
+    build: .
+    image: tinynfs:0.2.0
+    restart: unless-stopped
+    # The allow-list needs real client addresses, which published ports can hide.
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER, FSETID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
+      # To use your own certificate, uncomment these and the ./certs volume.
+      # TLS_CERT_FILE: /certs/cert.pem
+      # TLS_KEY_FILE: /certs/key.pem
+    volumes:
+      - data:/data
+      - config:/config
+      # - ./certs:/certs:ro
+volumes:
+  data:
+  config:

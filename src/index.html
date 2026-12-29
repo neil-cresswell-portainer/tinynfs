@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyNFS</title>
+<link rel="icon" href="data:image/png;base64,{{FAVICON}}">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f5f6f7, #15181b);
+    --panel: light-dark(#fff, #1e2327);
+    --line: light-dark(#d9dde1, #333b41);
+    --text: light-dark(#1b2126, #e6eaed);
+    --muted: light-dark(#59646d, #9aa6af);
+    --accent: light-dark(#0b6b57, #4fc3a6);
+    --on-accent: light-dark(#fff, #10201c);
+    --danger: light-dark(#b3261e, #ff9a91);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 36rem; margin: 0 auto; padding: 2.5rem 1rem; }
+  .logo { display: block; width: 15rem; height: auto; margin: 0 0 2rem; }
+  /* The wordmark is dark, so it keeps a light background in dark mode. */
+  @media (prefers-color-scheme: dark) { .logo { box-sizing: content-box; padding: .75rem 1rem; background: #fff; border-radius: 8px; } }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1rem; margin: 2rem 0 .5rem; }
+  p { margin: 0 0 1rem; color: var(--muted); }
+  code { font: .9em ui-monospace, monospace; color: var(--text); }
+  pre { margin: 0; padding: .75rem; overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  form { display: flex; gap: .5rem; }
+  input { flex: 1; min-width: 0; }
+  input, button { font: inherit; padding: .5rem .75rem; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  button { cursor: pointer; }
+  button.add { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  button.remove { color: var(--danger); padding: .25rem .6rem; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ul { list-style: none; margin: 1rem 0 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  li { display: flex; justify-content: space-between; align-items: center; padding: .5rem .75rem; }
+  li + li { border-top: 1px solid var(--line); }
+  li.empty { color: var(--muted); }
+  #message { min-height: 1.5rem; margin: .5rem 0 0; color: var(--danger); }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="data:image/png;base64,{{LOGO}}" alt="TinyNFS" width="600" height="128">
+  <h1>Allowed NFS clients</h1>
+  <p>Only these source addresses can use the share. Changes apply right away.</p>
+
+  <form id="add">
+    <input id="client" aria-label="IP address or CIDR range" placeholder="192.168.1.20 or 192.168.1.0/24" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <button class="add">Add</button>
+  </form>
+  <p id="message" role="alert"></p>
+  <ul id="clients"></ul>
+
+  <h2>Mount from a client</h2>
+  <pre><code id="mount"></code></pre>
+
+  <h2>Address check</h2>
+  <p>This server sees your browser as <code id="ip">…</code>. If that is not this device's real address, the container's network is hiding client addresses, and the list above cannot tell clients apart.</p>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+
+  async function call(method, path, body) {
+    const res = await fetch(path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-TinyNFS': '1' },
+      body: body && JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `The server answered ${res.status}`);
+    }
+    return res.status === 204 ? null : res.json();
+  }
+
+  function row(client) {
+    const li = document.createElement('li');
+    const name = document.createElement('code');
+    name.textContent = client;
+    const button = document.createElement('button');
+    button.className = 'remove';
+    button.textContent = 'Remove';
+    button.setAttribute('aria-label', `Remove ${client}`);
+    button.onclick = () => change('DELETE', client);
+    li.append(name, button);
+    return li;
+  }
+
+  async function refresh() {
+    const state = await call('GET', '/api/state');
+    $('ip').textContent = state.your_ip;
+    if (state.allowed_clients.length) {
+      $('clients').replaceChildren(...state.allowed_clients.map(row));
+    } else {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = 'No clients yet, so nobody can use the share.';
+      $('clients').replaceChildren(li);
+    }
+  }
+
+  async function change(method, client) {
+    $('message').textContent = '';
+    try {
+      await call(method, '/api/clients', { client });
+      await refresh();
+      return true;
+    } catch (e) {
+      $('message').textContent = e.message;
+      return false;
+    }
+  }
+
+  $('add').onsubmit = async event => {
+    event.preventDefault();
+    if (await change('POST', $('client').value)) $('client').value = '';
+  };
+
+  $('mount').textContent = `mount -t nfs4 -o vers=4.0 ${location.hostname}:/ /mnt`;
+  refresh().catch(e => { $('message').textContent = e.message; });
+</script>
+</body>
+</html>
