@@ -6,7 +6,8 @@ A single-share NFSv4.0 server in one static binary, made to back Kubernetes volu
 
 <img width="487" height="600" alt="image" src="https://github.com/user-attachments/assets/cfbba0f1-79fe-456e-841e-20cff67409ea" />
 
-Written in Rust, ~10MB Memory Consumption overhead, trivial CPU
+Written in Rust, ~10MB Memory Consumption overhead, trivial CPU.
+
 <img width="511" height="117" alt="image" src="https://github.com/user-attachments/assets/5b920ad4-2e06-4ab0-9424-6ee0d8dd66d4" />
 
 ## Requirements
