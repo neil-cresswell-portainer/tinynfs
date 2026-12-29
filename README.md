@@ -1,5 +1,5 @@
-<p align="center">
-  <img src="assets/logo.png" alt="TinyNFS" width="420">
+<p align="left">
+  <img src="assets/logo.png" alt="TinyNFS" width="70%">
 </p>
 
 # TinyNFS
