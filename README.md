@@ -1,15 +1,20 @@
-<img src="assets/logo.png" alt="TinyNFS" width="420">
+<p align="center">
+  <img src="assets/logo.png" alt="TinyNFS" width="420">
+</p>
 
 # TinyNFS
 
 A single-share NFSv4.0 server in one static binary, made to back Kubernetes volumes through [nfs-subdir-external-provisioner](https://github.com/kubernetes-sigs/nfs-subdir-external-provisioner). A web page sets which client IPs may connect, and shows how the server is doing.
 
-<img width="303" height="588" alt="image" src="https://github.com/user-attachments/assets/21bf1d90-9c82-4f88-804a-db72f6e1b34f" />
-
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/21bf1d90-9c82-4f88-804a-db72f6e1b34f" alt="The TinyNFS web page" width="303">
+</p>
 
 Written in Rust, ~10MB Memory Consumption overhead, trivial CPU.
 
-<img width="511" height="117" alt="image" src="https://github.com/user-attachments/assets/5b920ad4-2e06-4ab0-9424-6ee0d8dd66d4" />
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/5b920ad4-2e06-4ab0-9424-6ee0d8dd66d4" alt="TinyNFS memory and CPU use" width="511">
+</p>
 
 ## Requirements
 
