@@ -2,7 +2,7 @@
 
 # TinyNFS
 
-A single-share NFSv4.0 server in one static binary. Root squash is always on. A web page sets which client IPs may connect.
+A single-share NFSv4.0 server in one static binary, made to back Kubernetes volumes through [nfs-subdir-external-provisioner](https://github.com/kubernetes-sigs/nfs-subdir-external-provisioner). A web page sets which client IPs may connect.
 
 ## Requirements
 
@@ -31,7 +31,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now tinynfs
 ```
 
-Open `https://SERVER`. Your browser warns about the self-signed certificate; continue past it. Enter any user name and the password, then add your clients. Nobody can use the share until you do.
+Open `https://SERVER`. Your browser warns about the self-signed certificate; continue past it. Log in as `tinynfs` with your password, then add your clients. Nobody can use the share until you do.
 
 To see the logs, run `journalctl -u tinynfs -f`.
 
@@ -44,6 +44,25 @@ mkdir -p /srv/nfs/data
 export ADMIN_PASSWORD='pick-a-password' SHARE_DIR=/srv/nfs/data CONFIG_DIR=/srv/nfs/config
 ./tinynfs
 ```
+
+## Use it from Kubernetes
+
+1. Install the NFS client on every node: `sudo apt install nfs-common`.
+2. Allow the IP address of every **node** on the web page. Nodes do the mounting, so pod addresses do not matter.
+3. On the server, make a directory in the share for the volumes: `sudo mkdir /srv/nfs/data/volumes`.
+4. Install the provisioner:
+
+```bash
+helm repo add nfs-subdir-external-provisioner https://kubernetes-sigs.github.io/nfs-subdir-external-provisioner/
+helm install nfs-subdir-external-provisioner nfs-subdir-external-provisioner/nfs-subdir-external-provisioner \
+  --set nfs.server=SERVER_IP \
+  --set nfs.path=/volumes \
+  --set 'nfs.mountOptions={nfsvers=4.0,hard}'
+```
+
+The provisioner makes one directory in `volumes` for each volume. Do not set `nfs.path` to `/`: some versions of the provisioner then leave the data behind when a volume is deleted. Files keep the uid and gid of the container that writes them. Containers that share a volume can all write to the same files if they run as the same user.
+
+Requested volume sizes are not enforced. Volumes share the free space of the disk behind the share.
 
 ## Mount it on a client
 
@@ -70,15 +89,17 @@ It uses host networking so that it sees real client addresses. The web page show
 
 | Variable | Default | |
 |---|---|---|
+| `ADMIN_USER` | `tinynfs` | User name for the web page |
 | `ADMIN_PASSWORD` | none, required | At least 8 characters |
 | `SHARE_DIR` | `/data` | Shared directory. Must exist |
 | `CONFIG_DIR` | `/config` | Holds `settings.json` (the allowed clients) and the self-signed certificate. Must be outside the share |
+| `ROOT_SQUASH` | `off` | `on` or `off`. See below |
 | `NFS_LISTEN` | `0.0.0.0:2049` | IPv4 only |
 | `WEB_LISTEN` | `0.0.0.0:443` | HTTPS only |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | none | Your own certificate and key. Set both or neither |
 | `RUST_LOG` | `info` | `warn` for less, `debug` for a lot more |
 
-`GET /health` needs no password and returns 200 while the share is being served.
+`GET /health` needs no login and returns 200 while the share is being served.
 
 ## HTTPS certificate
 
@@ -90,9 +111,10 @@ Apple devices do not trust server certificates valid for longer than 825 days, e
 
 ## Behavior to know about
 
-- **Root squash:** a client's root user becomes uid and gid 65534. Other users keep their uid and gid, so those should match across clients.
-- **New shares:** an empty share directory owned by root gets mode 1777, like `/tmp`, so clients can write to it. A directory with files in it is left alone. If it belongs to root, set its owner or mode yourself.
-- **Security:** clients are trusted by source IP only. The web page uses HTTPS, but NFS traffic is not encrypted, so use a trusted network.
+- **User IDs:** clients send numeric user and group IDs, and TinyNFS checks file permissions against them.
+- **Root squash off:** root on an allowed client has full control of the files in the share. Containers can `chown` their data, and the provisioner can delete volumes that hold other users' files. On a new share, only root can create files in the top directory.
+- **Root squash on:** a client's root user becomes uid and gid 65534. Images that `chown` their data at startup fail. An empty share directory owned by root gets mode 1777, like `/tmp`, so clients can write to it.
+- **Security:** clients are trusted by source IP only, so allow nothing but the cluster nodes. The web page uses HTTPS, but NFS traffic is not encrypted, so use a private network. Do not let ordinary users log in to the server: files in the share can be setuid root.
 - **Server restarts:** clients reconnect and take their locks back within about a minute. Until then, another client could take the same lock. For work that depends on locks, stop the clients before a planned restart.
 - **Crashed clients:** their locks are released after about three to four minutes, or as soon as they reconnect.
 - **Not supported:** NFSv3, NFSv4.1 and later, IPv6, and creating device files, FIFOs or sockets on the share.

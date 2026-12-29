@@ -1,8 +1,8 @@
-//! TinyNFS: one NFSv4 share, root squash always on, and a web page that
-//! manages which source IPs may use it.
+//! TinyNFS: one NFSv4 share, and a web page that manages which source IPs may
+//! use it.
 //!
 //! The NFS protocol itself is handled by the `nextnfs-server` library. This
-//! binary fixes its policy (one share, root squash, deny by default), stores
+//! binary sets its policy (one share, deny by default), stores
 //! the allow-list and serves the web page.
 
 use std::io::{IsTerminal, Write};
@@ -32,7 +32,8 @@ mod tls;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const SHARE_NAME: &str = "share";
-/// uid and gid that a client's root user is mapped to (nobody/nogroup).
+/// uid and gid that a client's root user is mapped to (nobody/nogroup) when
+/// root squash is on.
 const ANON_ID: u32 = 65534;
 /// nextnfs treats an empty client list as "allow everyone". An empty list here
 /// must mean "allow no one", so it is passed on as an address that can never be
@@ -70,16 +71,15 @@ fn normalize_client(input: &str) -> Result<String, String> {
     }
 }
 
-/// The access policy for the share. Root squash is fixed here and is not
-/// configurable anywhere.
-fn access_config(clients: &[String]) -> AccessConfig {
+/// The access policy for the share.
+fn access_config(clients: &[String], root_squash: bool) -> AccessConfig {
     AccessConfig {
         clients: if clients.is_empty() {
             vec![NOBODY.into()]
         } else {
             clients.to_vec()
         },
-        squash: SquashMode::RootSquash,
+        squash: if root_squash { SquashMode::RootSquash } else { SquashMode::None },
         anon_uid: ANON_ID,
         anon_gid: ANON_ID,
         sec: vec![SecFlavor::Sys],
@@ -133,10 +133,12 @@ impl Settings {
 // ---------------------------------------------------------------------------
 
 struct App {
+    user: String,
     password: String,
     settings_path: PathBuf,
     settings: Mutex<Settings>,
     exports: ExportManagerHandle,
+    root_squash: bool,
 }
 
 impl App {
@@ -147,7 +149,7 @@ impl App {
         next.save(&self.settings_path)
             .map_err(|e| ApiError::internal(format!("the list could not be saved: {e}")))?;
         self.exports
-            .set_access(SHARE_NAME, access_config(&next.allowed_clients))
+            .set_access(SHARE_NAME, access_config(&next.allowed_clients, self.root_squash))
             .await
             .map_err(|e| ApiError::internal(format!("the list could not be applied: {e}")))?;
         info!(clients = ?next.allowed_clients, "allow-list changed");
@@ -180,6 +182,7 @@ struct ClientBody {
 struct StateBody {
     allowed_clients: Vec<String>,
     your_ip: String,
+    root_squash: bool,
 }
 
 async fn get_state(
@@ -189,6 +192,7 @@ async fn get_state(
     Json(StateBody {
         allowed_clients: app.settings.lock().await.allowed_clients.clone(),
         your_ip: peer.ip().to_string(),
+        root_squash: app.root_squash,
     })
 }
 
@@ -236,28 +240,31 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn password_from(headers: &HeaderMap) -> Option<String> {
+/// The user name and password of an HTTP Basic login.
+fn login_from(headers: &HeaderMap) -> Option<(String, String)> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let encoded = value.strip_prefix("Basic ")?;
     let decoded = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
     let text = String::from_utf8(decoded).ok()?;
-    text.split_once(':').map(|(_user, password)| password.to_string())
+    text.split_once(':').map(|(user, password)| (user.to_string(), password.to_string()))
 }
 
-/// HTTP Basic auth. Any user name is accepted; only the password counts.
-async fn require_password(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
-    let given = password_from(req.headers());
-    if let Some(p) = &given {
-        if same_secret(p.as_bytes(), app.password.as_bytes()) {
+/// HTTP Basic auth with the one administrator account.
+async fn require_login(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    if let Some((user, password)) = login_from(req.headers()) {
+        // Both are always compared, so the timing does not tell which is wrong.
+        let user_ok = same_secret(user.as_bytes(), app.user.as_bytes());
+        let password_ok = same_secret(password.as_bytes(), app.password.as_bytes());
+        if user_ok & password_ok {
             return next.run(req).await;
         }
-        warn!("web login refused: wrong password");
+        warn!("web login refused: wrong user name or password");
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     (
         StatusCode::UNAUTHORIZED,
         [(header::WWW_AUTHENTICATE, "Basic realm=\"TinyNFS\"")],
-        "Password required\n",
+        "Login required\n",
     )
         .into_response()
 }
@@ -301,9 +308,9 @@ fn router(app: Arc<App>) -> Router {
         )
         .route("/api/state", get(get_state))
         .route("/", get(page))
-        .route_layer(middleware::from_fn_with_state(app.clone(), require_password))
+        .route_layer(middleware::from_fn_with_state(app.clone(), require_login))
         .with_state(app)
-        // Added after the password layer, so it needs no password.
+        // Added after the password layer, so it needs no login.
         .route("/health", get(health).layer(Extension(exports)))
 }
 
@@ -315,7 +322,7 @@ fn env_or(name: &str, default: &str) -> String {
     std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.into())
 }
 
-/// Root squash means a client's root user arrives as `nobody`, which cannot
+/// For root squash: a client's root user arrives as `nobody`, which cannot
 /// write to a directory owned by root. A brand-new volume is exactly that, so
 /// an empty root-owned share is opened up the way /tmp is. A share that has
 /// content, or that someone has already set up, is left alone.
@@ -349,6 +356,10 @@ async fn run() -> Result<(), Error> {
     if password.len() < MIN_PASSWORD_LEN {
         return Err(format!("ADMIN_PASSWORD needs at least {MIN_PASSWORD_LEN} characters").into());
     }
+    let user = env_or("ADMIN_USER", "tinynfs");
+    if user.contains(':') {
+        return Err("ADMIN_USER must not contain a colon".into());
+    }
     let share_dir = env_or("SHARE_DIR", "/data");
     let config_dir = env_or("CONFIG_DIR", "/config");
     let nfs_listen: SocketAddr = env_or("NFS_LISTEN", "0.0.0.0:2049")
@@ -361,6 +372,11 @@ async fn run() -> Result<(), Error> {
         .parse()
         .map_err(|e| format!("WEB_LISTEN: {e}"))?;
 
+    let root_squash = match env_or("ROOT_SQUASH", "off").as_str() {
+        "on" => true,
+        "off" => false,
+        other => return Err(format!("ROOT_SQUASH must be on or off, not {other:?}").into()),
+    };
     let certificate = match (env_or("TLS_CERT_FILE", ""), env_or("TLS_KEY_FILE", "")) {
         (c, k) if c.is_empty() && k.is_empty() => None,
         (c, k) if !c.is_empty() && !k.is_empty() => Some((PathBuf::from(c), PathBuf::from(k))),
@@ -385,12 +401,14 @@ async fn run() -> Result<(), Error> {
     let settings_path = config_dir.join("settings.json");
     let settings = Settings::load(&settings_path)?;
     let tls = tls::acceptor(certificate, &config_dir)?;
-    prepare_share(&share_dir)?;
+    if root_squash {
+        prepare_share(&share_dir)?;
+    }
 
     // The policy is in place before the NFS port opens.
     let exports = ExportManagerHandle::new();
     exports.add_export(SHARE_NAME.into(), share_dir.clone(), false).await?;
-    exports.set_access(SHARE_NAME, access_config(&settings.allowed_clients)).await?;
+    exports.set_access(SHARE_NAME, access_config(&settings.allowed_clients, root_squash)).await?;
     if settings.allowed_clients.is_empty() {
         warn!("no clients are allowed yet: add one on the web page");
     }
@@ -410,15 +428,18 @@ async fn run() -> Result<(), Error> {
         nfs = %nfs_listen,
         web = %web_listen,
         clients = ?settings.allowed_clients,
-        "TinyNFS {} starting, root squash on",
-        env!("CARGO_PKG_VERSION")
+        "TinyNFS {} starting, root squash {}",
+        env!("CARGO_PKG_VERSION"),
+        if root_squash { "on" } else { "off" }
     );
 
     let app = Arc::new(App {
+        user,
         password,
         settings_path,
         settings: Mutex::new(settings),
         exports,
+        root_squash,
     });
     let service = router(app).into_make_service_with_connect_info::<Peer>();
 
@@ -484,19 +505,26 @@ mod tests {
 
     #[test]
     fn empty_list_denies_everyone() {
-        let ac = AccessControl::new(access_config(&[]));
+        let ac = AccessControl::new(access_config(&[], false));
         assert!(!ac.check_client("10.0.0.7:900"));
         assert!(!ac.check_client("127.0.0.1:900"));
     }
 
     #[test]
-    fn only_listed_clients_pass_and_root_is_squashed() {
-        let ac = AccessControl::new(access_config(&["10.0.0.7".into(), "10.1.0.0/16".into()]));
+    fn only_listed_clients_pass() {
+        let ac = AccessControl::new(access_config(&["10.0.0.7".into(), "10.1.0.0/16".into()], false));
         assert!(ac.check_client("10.0.0.7:900"));
         assert!(ac.check_client("10.1.2.3:900"));
         assert!(!ac.check_client("10.0.0.8:900"));
-        assert_eq!(ac.map_ids(0, 0, &[0]).0, ANON_ID);
-        assert_eq!(ac.map_ids(0, 0, &[0]).1, ANON_ID);
-        assert_eq!(ac.map_ids(1000, 1000, &[]).0, 1000);
+    }
+
+    #[test]
+    fn root_squash_follows_the_setting() {
+        let on = AccessControl::new(access_config(&[], true));
+        assert_eq!(on.map_ids(0, 0, &[]), (ANON_ID, ANON_ID, vec![]));
+        assert_eq!(on.map_ids(1000, 1000, &[]), (1000, 1000, vec![]));
+        let off = AccessControl::new(access_config(&[], false));
+        assert_eq!(off.map_ids(0, 0, &[]), (0, 0, vec![]));
+        assert_eq!(off.map_ids(1000, 1000, &[]), (1000, 1000, vec![]));
     }
 }
