@@ -7,7 +7,7 @@
 A single-share NFSv4.0 server in one static binary, made to back Kubernetes volumes through [nfs-subdir-external-provisioner](https://github.com/kubernetes-sigs/nfs-subdir-external-provisioner). A web page sets which client IPs may connect, and shows how the server is doing.
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/21bf1d90-9c82-4f88-804a-db72f6e1b34f" alt="The TinyNFS web page" width="80%">
+  <img src="https://github.com/user-attachments/assets/6a7517b7-3588-419c-b2f7-64fa0fa158ae" alt="The TinyNFS web page" width="80%">
 </p>
 
 Written in Rust, ~10MB Memory Consumption overhead, trivial CPU.
